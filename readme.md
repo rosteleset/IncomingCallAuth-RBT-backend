@@ -118,24 +118,20 @@ custom = {
 
 ### Логика обработки звонка
 
-При входящем звонке обработчик:
+Asterisk обрабатывает входящий звонок, не отвечая на него.
 
-1. отвечает на вызов через `app.Answer()`;
-2. получает номер из `channel.CALLERID("num"):get()`;
-3. проверяет, что номер определился:
-   - значение не `nil`;
-   - значение не пустое;
-   - строка содержит хотя бы одну цифру;
-4. если номер невалидный, пишет лог `handleIncomingCall | caller id is not valid` и завершает вызов;
-5. если номер валидный, берёт последние 5 символов номера;
-6. сохраняет ключ `incoming_call_<last5>` в Redis на 300 секунд;
-7. завершает вызов через `app.Hangup()`.
+1. Обработчик вызывает `app.Ringing()` и ждёт одну секунду через `app.Wait(1)`, чтобы абонент успел услышать гудок. Если абонент сбрасывает вызов во время ожидания, обработчик не записывает подтверждение в Redis.
+2. Обработчик получает номер звонящего через `channel.CALLERID("num"):get()`.
+3. Если номер отсутствует, пуст или не содержит ни одной цифры, обработчик пишет в журнал `handleIncomingCall | caller id is not valid` и завершает вызов через `app.Hangup()`.
+4. Если номер прошёл проверку, обработчик берёт его последние 5 символов и сохраняет время звонка в Redis под ключом `incoming_call_<last5>` на 300 секунд.
+5. После записи в Redis обработчик вызывает `app.Busy()`, чтобы передать провайдеру сигнал «занято».
 
 ### Пример обработчика
 
 ```lua
 function handleIncomingCall(context, extension)
-    app.Answer()
+    app.Ringing()
+    app.Wait(1)
 
     local callerId = channel.CALLERID("num"):get()
     if callerId == nil or callerId == "" or not callerId:match("%d") then
@@ -150,7 +146,7 @@ function handleIncomingCall(context, extension)
     local redisKey = "incoming_call_" .. lastFiveDigits
 
     redis:setex(redisKey, 300, os.time())
-    app.Hangup()
+    app.Busy()
 end
 
 extensions["from-provider"] = {
